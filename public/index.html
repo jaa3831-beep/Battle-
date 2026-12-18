@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>बैटल रॉयल</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; touch-action: none; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #msg { position: fixed; top: 10px; left: 0; right: 0; text-align: center; color: #fff; font: 18px sans-serif; }
+  #startBtn { position: fixed; bottom: 40%; left: 50%; transform: translateX(-50%); padding: 14px 28px; font-size: 20px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="msg">दोस्तों का इंतज़ार...</div>
+<button id="startBtn">खेल शुरू करो</button>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const msg = document.getElementById('msg');
+const btn = document.getElementById('startBtn');
+let me = null, S = null, MAP = 2000;
+let joy = null, aimTouch = null;
+
+function resize() { cv.width = innerWidth; cv.height = innerHeight; }
+addEventListener('resize', resize); resize();
+
+socket.on('hello', d => { me = d.id; MAP = d.map; });
+socket.on('full', () => { msg.textContent = 'कमरा भरा है'; });
+socket.on('state', s => {
+  S = s;
+  btn.style.display = s.state === 'lobby' ? 'block' : 'none';
+  const n = Object.keys(s.players).length;
+  if (s.state === 'lobby') msg.textContent = n + ' खिलाड़ी जुड़े हैं';
+  else {
+    const p = s.players[me];
+    msg.textContent = p && p.alive ? 'जान: ' + Math.max(0, Math.round(p.hp)) : 'आप बाहर हो गए';
+  }
+});
+socket.on('over', name => { msg.textContent = 'जीता: ' + name; });
+btn.onclick = () => socket.emit('start');
+
+cv.addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) {
+    if (t.clientX < innerWidth / 2 && !joy) joy = { id: t.identifier, x: t.clientX, y: t.clientY };
+    else if (t.clientX >= innerWidth / 2 && !aimTouch) {
+      aimTouch = { id: t.identifier, x: t.clientX, y: t.clientY };
+    }
+  }
+});
+cv.addEventListener('touchmove', e => {
+  for (const t of e.changedTouches) {
+    if (joy && t.identifier === joy.id) {
+      let dx = (t.clientX - joy.x) / 50, dy = (t.clientY - joy.y) / 50;
+      const l = Math.hypot(dx, dy);
+      if (l > 1) { dx /= l; dy /= l; }
+      socket.emit('move', { dx, dy });
+    }
+    if (aimTouch && t.identifier === aimTouch.id) {
+      const a = Math.atan2(t.clientY - aimTouch.y, t.clientX - aimTouch.x);
+      aimTouch.a = a;
+    }
+  }
+  e.preventDefault();
+}, { passive: false });
+cv.addEventListener('touchend', e => {
+  for (const t of e.changedTouches) {
+    if (joy && t.identifier === joy.id) { joy = null; socket.emit('move', { dx: 0, dy: 0 }); }
+    if (aimTouch && t.identifier === aimTouch.id) aimTouch = null;
+  }
+});
+setInterval(() => { if (aimTouch && aimTouch.a !== undefined) socket.emit('shoot', aimTouch.a); }, 100);
+
+function draw() {
+  ctx.fillStyle = '#1b3a1b'; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (S && S.players[me]) {
+    const p = S.players[me];
+    const ox = cv.width / 2 - p.x, oy = cv.height / 2 - p.y;
+    ctx.save(); ctx.translate(ox, oy);
+    ctx.strokeStyle = '#444'; ctx.lineWidth = 4; ctx.strokeRect(0, 0, MAP, MAP);
+    ctx.strokeStyle = '#3af'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.arc(S.zone.x, S.zone.y, S.zone.r, 0, Math.PI * 2); ctx.stroke();
+    for (const b of S.bullets) { ctx.fillStyle = '#ff0'; ctx.fillRect(b.x - 3, b.y - 3, 6, 6); }
+    for (const id in S.players) {
+      const q = S.players[id];
+      if (!q.alive) continue;
+      ctx.fillStyle = id === me ? '#4f4' : '#f55';
+      ctx.beginPath(); ctx.arc(q.x, q.y, 16, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(q.name, q.x, q.y - 24);
+    }
+    ctx.restore();
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>
